@@ -9,6 +9,8 @@ from utils import (
     backup_recording, save_recording, delete_recording, delete_backup,
     restore_backup, backup_recording_by_filename,
 )
+from generate_sentence import generate_sentence
+from dialog import Dialog, show_confirm
 
 
 class App:
@@ -43,6 +45,17 @@ class App:
 
         self.result_frame = ttk.Frame(frame)
         self.result_frame.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+
+        ttk.Button(frame, text="Generate Sentence 🎉", command=self.generate_sentence).pack(pady=(0, 20))
+
+    def generate_sentence(self):
+        words = self.splitter_entry.get().split()
+        for word in words:
+            if not is_recorded(word):
+                Dialog(self.notebook, f'Cannot generate sentence. "{word}" is not recorded.',
+                        ["OK"])
+                return
+        generate_sentence(words)
 
     def split_sentence(self):
         for widget in self.result_frame.winfo_children():
@@ -171,7 +184,9 @@ class App:
             if is_recorded(word):
                 self._pending_audio = audio
                 self._pending_word = word
-                self._show_overwrite_dialog(word)
+                Dialog(self.recorder_frame, f'"{word}.wav" already exists',
+                       ["Backup & Save", "Overwrite", "Discard"],
+                       callback=lambda c: self._resolve_overwrite(c))
                 return
 
             save_recording(word, audio)
@@ -180,28 +195,7 @@ class App:
             if self.recorder_queue_index < len(self.recorder_queue) - 1:
                 self.root.after(800, self.next_word)
 
-    def _show_overwrite_dialog(self, word):
-        self._dialog_frame = tk.Frame(self.recorder_frame, bg="#2a2a2a",
-                                      highlightbackground="#666666", highlightthickness=1,
-                                      padx=20, pady=16)
-        self._dialog_frame.place(relx=0.5, rely=0.5, anchor="center")
-
-        tk.Label(self._dialog_frame, text=f'"{word}.wav" already exists',
-                 fg="#ffffff", bg="#2a2a2a", font=("Segoe UI", 12, "bold")).pack(pady=(0, 12))
-
-        btn_frame = tk.Frame(self._dialog_frame, bg="#2a2a2a")
-        btn_frame.pack()
-
-        ttk.Button(btn_frame, text="Backup & Save",
-                   command=lambda: self._resolve_overwrite("backup")).pack(side="left", padx=4)
-        ttk.Button(btn_frame, text="Overwrite",
-                   command=lambda: self._resolve_overwrite("overwrite")).pack(side="left", padx=4)
-        ttk.Button(btn_frame, text="Discard",
-                   command=lambda: self._resolve_overwrite("discard")).pack(side="left", padx=4)
-
     def _resolve_overwrite(self, choice):
-        self._dialog_frame.destroy()
-
         if choice == "discard":
             self.recorder_status.config(text="Discarded new recording")
             return
@@ -323,6 +317,10 @@ class App:
             self.refresh_recordings()
 
     def do_delete_recording(self, filename):
+        show_confirm(self.notebook, f"Delete recording '{filename}'?",
+                     lambda: self._confirm_delete_recording(filename))
+
+    def _confirm_delete_recording(self, filename):
         delete_recording(filename)
         self.refresh_recordings()
 
@@ -331,6 +329,10 @@ class App:
         self.refresh_recordings()
 
     def do_delete_backup(self, filename):
+        show_confirm(self.notebook, f"Delete backup '{filename}'?",
+                     lambda: self._confirm_delete_backup(filename))
+
+    def _confirm_delete_backup(self, filename):
         delete_backup(filename)
         self.refresh_recordings()
 
