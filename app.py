@@ -1,23 +1,53 @@
 import tkinter as tk
 from tkinter import ttk
 import os
+import sounddevice as sd
 import sv_ttk
-from utils import RECORDINGS_DIR, COLUMNS, is_recorded
+from utils import (
+    RECORDINGS_DIR, COLUMNS, SAMPLE_RATE,
+    is_recorded, list_recordings, list_backups, get_recording_stats,
+    backup_recording, save_recording,
+)
 
 
-def build_splitter_tab(parent):
-    frame = ttk.Frame(parent)
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Bad TTS Recorder")
+        self.root.geometry("600x600")
 
-    entry = ttk.Entry(frame, font=("Segoe UI", 14))
-    entry.pack(fill="x", padx=20, pady=(20, 10))
+        sv_ttk.set_theme("dark")
+        os.makedirs(RECORDINGS_DIR, exist_ok=True)
 
-    result_frame = ttk.Frame(frame)
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill="both", expand=True, padx=10, pady=10)
 
-    def split_sentence():
-        for widget in result_frame.winfo_children():
+        self.build_splitter_tab()
+        self.build_recorder_tab()
+        self.build_recordings_tab()
+        self.build_stats_tab()
+
+    def build_splitter_tab(self):
+        frame = ttk.Frame(self.notebook)
+        self.notebook.add(frame, text="  Splitter  ")
+
+        self.splitter_entry = ttk.Entry(frame, font=("Segoe UI", 14))
+        self.splitter_entry.pack(fill="x", padx=20, pady=(20, 10))
+
+        btn_frame = ttk.Frame(frame)
+        btn_frame.pack(pady=(0, 10))
+
+        ttk.Button(btn_frame, text="Submit", command=self.split_sentence).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text="Record All ▶", command=self.send_to_recorder).pack(side="left", padx=4)
+
+        self.result_frame = ttk.Frame(frame)
+        self.result_frame.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+
+    def split_sentence(self):
+        for widget in self.result_frame.winfo_children():
             widget.destroy()
 
-        words = entry.get().split()
+        words = self.splitter_entry.get().split()
         for i, word in enumerate(words):
             row, col = divmod(i, COLUMNS)
             recorded = is_recorded(word)
@@ -26,83 +56,243 @@ def build_splitter_tab(parent):
             border_color = "#4caf50" if recorded else "#f44336"
             icon_color = "#81c784" if recorded else "#ef9a9a"
 
-            card = tk.Frame(result_frame, bg=bg, highlightbackground=border_color,
+            card = tk.Frame(self.result_frame, bg=bg, highlightbackground=border_color,
                             highlightthickness=1, padx=10, pady=6)
             card.grid(row=row, column=col, padx=6, pady=5, sticky="nsew")
 
-            word_lbl = tk.Label(card, text=word, fg="#ffffff", bg=bg,
-                                font=("Segoe UI", 11))
-            word_lbl.pack(side="left")
-
-            icon_lbl = tk.Label(card, text=icon, fg=icon_color, bg=bg,
-                                font=("Segoe UI", 11))
-            icon_lbl.pack(side="right", padx=(8, 0))
+            tk.Label(card, text=word, fg="#ffffff", bg=bg,
+                     font=("Segoe UI", 11)).pack(side="left")
+            tk.Label(card, text=icon, fg=icon_color, bg=bg,
+                     font=("Segoe UI", 11)).pack(side="right", padx=(8, 0))
 
         for c in range(COLUMNS):
-            result_frame.columnconfigure(c, weight=1)
+            self.result_frame.columnconfigure(c, weight=1)
 
-    submit_btn = ttk.Button(frame, text="Submit", command=split_sentence)
-    submit_btn.pack(pady=(0, 10))
+    def send_to_recorder(self):
+        sentence = self.splitter_entry.get().strip()
+        if not sentence:
+            return
+        words = sentence.split()
+        unrecorded = [w for w in words if not is_recorded(w)]
+        if not unrecorded:
+            unrecorded = words
+        self.recorder_queue = list(dict.fromkeys(unrecorded))
+        self.recorder_queue_index = 0
+        self.load_recorder_word()
+        self.notebook.select(self.recorder_frame)
 
-    result_frame.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+    def build_recorder_tab(self):
+        self.recorder_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.recorder_frame, text="  Recorder  ")
 
-    return frame
+        self.recorder_queue = []
+        self.recorder_queue_index = 0
+        self.is_recording = False
+        self.recorded_audio = None
 
+        self.word_display = ttk.Label(self.recorder_frame, text="No word loaded",
+                                      font=("Segoe UI", 24, "bold"))
+        self.word_display.pack(pady=(40, 5))
 
-def build_recordings_tab(parent):
-    frame = ttk.Frame(parent)
+        self.queue_label = ttk.Label(self.recorder_frame, text="",
+                                     font=("Segoe UI", 10))
+        self.queue_label.pack(pady=(0, 20))
 
-    listbox_frame = ttk.Frame(frame)
-    listbox_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        manual_frame = ttk.Frame(self.recorder_frame)
+        manual_frame.pack(pady=(0, 20))
+        ttk.Label(manual_frame, text="Word:", font=("Segoe UI", 11)).pack(side="left", padx=(0, 6))
+        self.recorder_word_entry = ttk.Entry(manual_frame, font=("Segoe UI", 12), width=20)
+        self.recorder_word_entry.pack(side="left", padx=(0, 6))
+        ttk.Button(manual_frame, text="Add to Queue", command=self.load_manual_word).pack(side="left")
 
-    scrollbar = ttk.Scrollbar(listbox_frame)
-    scrollbar.pack(side="right", fill="y")
+        self.record_btn = ttk.Button(self.recorder_frame, text="⏺  Record",
+                                     command=self.toggle_recording)
+        self.record_btn.pack(pady=(0, 10))
 
-    listbox = tk.Listbox(listbox_frame, font=("Segoe UI", 11),
-                         yscrollcommand=scrollbar.set)
-    listbox.pack(side="left", fill="both", expand=True)
-    scrollbar.config(command=listbox.yview)
+        self.recorder_status = ttk.Label(self.recorder_frame, text="", font=("Segoe UI", 10))
+        self.recorder_status.pack(pady=(0, 10))
 
-    def refresh():
-        listbox.delete(0, tk.END)
-        if os.path.isdir(RECORDINGS_DIR):
-            files = sorted(os.listdir(RECORDINGS_DIR))
-            for f in files:
-                if f.lower().endswith((".wav", ".mp3", ".flac", ".ogg")):
-                    listbox.insert(tk.END, f)
-        if listbox.size() == 0:
-            listbox.insert(tk.END, "(no recordings found)")
+        nav_frame = ttk.Frame(self.recorder_frame)
+        nav_frame.pack(pady=(10, 0))
+        ttk.Button(nav_frame, text="◀ Prev", command=self.prev_word).pack(side="left", padx=6)
+        ttk.Button(nav_frame, text="Next ▶", command=self.next_word).pack(side="left", padx=6)
 
-    ttk.Button(frame, text="Refresh", command=refresh).pack(pady=(0, 10))
-    refresh()
+    def load_manual_word(self):
+        word = self.recorder_word_entry.get().strip()
+        if word:
+            self.recorder_queue.append(word)
+            self.recorder_queue_index = len(self.recorder_queue) - 1
+            self.load_recorder_word()
 
-    return frame
+    def load_recorder_word(self):
+        if not self.recorder_queue:
+            self.word_display.config(text="No word loaded")
+            self.queue_label.config(text="")
+            return
+        idx = self.recorder_queue_index
+        word = self.recorder_queue[idx]
+        self.word_display.config(text=word)
+        self.queue_label.config(text=f"Word {idx + 1} of {len(self.recorder_queue)}")
+        status = "✔ Already recorded" if is_recorded(word) else "Not yet recorded"
+        self.recorder_status.config(text=status)
 
+    def toggle_recording(self):
+        if self.is_recording:
+            self.stop_recording()
+        else:
+            self.start_recording()
 
-def build_stats_tab(parent):
-    frame = ttk.Frame(parent)
+    def start_recording(self):
+        if not self.recorder_queue:
+            return
+        self.is_recording = True
+        self.record_btn.config(text="⏹  Stop & Save")
+        self.recorder_status.config(text="🔴 Recording...")
+        self.recorded_audio = []
 
-    info_frame = ttk.Frame(frame)
-    info_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        def callback(indata, frames, time_info, status):
+            self.recorded_audio.append(indata.copy())
 
-    def refresh():
-        for widget in info_frame.winfo_children():
+        self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, callback=callback)
+        self.stream.start()
+
+    def stop_recording(self):
+        self.is_recording = False
+        self.stream.stop()
+        self.stream.close()
+        self.record_btn.config(text="⏺  Record")
+
+        if self.recorded_audio:
+            import numpy as np
+            audio = np.concatenate(self.recorded_audio, axis=0)
+            word = self.recorder_queue[self.recorder_queue_index].lower()
+
+            if is_recorded(word):
+                self._pending_audio = audio
+                self._pending_word = word
+                self._show_overwrite_dialog(word)
+                return
+
+            save_recording(word, audio)
+            self.recorder_status.config(text=f"✔ Saved: {word}.wav")
+
+            if self.recorder_queue_index < len(self.recorder_queue) - 1:
+                self.root.after(800, self.next_word)
+
+    def _show_overwrite_dialog(self, word):
+        self._dialog_frame = tk.Frame(self.recorder_frame, bg="#2a2a2a",
+                                      highlightbackground="#666666", highlightthickness=1,
+                                      padx=20, pady=16)
+        self._dialog_frame.place(relx=0.5, rely=0.5, anchor="center")
+
+        tk.Label(self._dialog_frame, text=f'"{word}.wav" already exists',
+                 fg="#ffffff", bg="#2a2a2a", font=("Segoe UI", 12, "bold")).pack(pady=(0, 12))
+
+        btn_frame = tk.Frame(self._dialog_frame, bg="#2a2a2a")
+        btn_frame.pack()
+
+        ttk.Button(btn_frame, text="Backup & Save",
+                   command=lambda: self._resolve_overwrite("backup")).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text="Overwrite",
+                   command=lambda: self._resolve_overwrite("overwrite")).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text="Discard",
+                   command=lambda: self._resolve_overwrite("discard")).pack(side="left", padx=4)
+
+    def _resolve_overwrite(self, choice):
+        self._dialog_frame.destroy()
+
+        if choice == "discard":
+            self.recorder_status.config(text="Discarded new recording")
+            return
+
+        if choice == "backup":
+            backup_recording(self._pending_word)
+
+        save_recording(self._pending_word, self._pending_audio)
+        label = "✔ Backed up & saved" if choice == "backup" else "✔ Overwritten"
+        self.recorder_status.config(text=f"{label}: {self._pending_word}.wav")
+
+        if self.recorder_queue_index < len(self.recorder_queue) - 1:
+            self.root.after(800, self.next_word)
+
+    def next_word(self):
+        if self.recorder_queue_index < len(self.recorder_queue) - 1:
+            self.recorder_queue_index += 1
+            self.load_recorder_word()
+
+    def prev_word(self):
+        if self.recorder_queue_index > 0:
+            self.recorder_queue_index -= 1
+            self.load_recorder_word()
+
+    def build_recordings_tab(self):
+        frame = ttk.Frame(self.notebook)
+        self.notebook.add(frame, text="  Recordings  ")
+
+        pane = ttk.PanedWindow(frame, orient="vertical")
+        pane.pack(fill="both", expand=True, padx=20, pady=(10, 0))
+
+        rec_panel = ttk.Frame(pane)
+        pane.add(rec_panel, weight=1)
+
+        ttk.Label(rec_panel, text="Recordings", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+
+        rec_lb_frame = ttk.Frame(rec_panel)
+        rec_lb_frame.pack(fill="both", expand=True, pady=(4, 0))
+        rec_scroll = ttk.Scrollbar(rec_lb_frame)
+        rec_scroll.pack(side="right", fill="y")
+        self.rec_listbox = tk.Listbox(rec_lb_frame, font=("Segoe UI", 11),
+                                      yscrollcommand=rec_scroll.set)
+        self.rec_listbox.pack(side="left", fill="both", expand=True)
+        rec_scroll.config(command=self.rec_listbox.yview)
+
+        bak_panel = ttk.Frame(pane)
+        pane.add(bak_panel, weight=1)
+
+        ttk.Label(bak_panel, text="Backups", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+
+        bak_lb_frame = ttk.Frame(bak_panel)
+        bak_lb_frame.pack(fill="both", expand=True, pady=(4, 0))
+        bak_scroll = ttk.Scrollbar(bak_lb_frame)
+        bak_scroll.pack(side="right", fill="y")
+        self.bak_listbox = tk.Listbox(bak_lb_frame, font=("Segoe UI", 11),
+                                      yscrollcommand=bak_scroll.set)
+        self.bak_listbox.pack(side="left", fill="both", expand=True)
+        bak_scroll.config(command=self.bak_listbox.yview)
+
+        ttk.Button(frame, text="Refresh", command=self.refresh_recordings).pack(pady=10)
+        self.refresh_recordings()
+
+    def refresh_recordings(self):
+        self.rec_listbox.delete(0, tk.END)
+        files = list_recordings()
+        for f in files:
+            self.rec_listbox.insert(tk.END, f)
+        if not files:
+            self.rec_listbox.insert(tk.END, "(no recordings found)")
+
+        self.bak_listbox.delete(0, tk.END)
+        backups = list_backups()
+        for f in backups:
+            self.bak_listbox.insert(tk.END, f)
+        if not backups:
+            self.bak_listbox.insert(tk.END, "(no backups found)")
+
+    def build_stats_tab(self):
+        frame = ttk.Frame(self.notebook)
+        self.notebook.add(frame, text="  Stats  ")
+
+        self.stats_frame = ttk.Frame(frame)
+        self.stats_frame.pack(fill="both", expand=True, padx=20, pady=20)
+
+        ttk.Button(frame, text="Refresh", command=self.refresh_stats).pack(pady=(0, 10))
+        self.refresh_stats()
+
+    def refresh_stats(self):
+        for widget in self.stats_frame.winfo_children():
             widget.destroy()
 
-        count = 0
-        total_size = 0
-        if os.path.isdir(RECORDINGS_DIR):
-            for f in os.listdir(RECORDINGS_DIR):
-                if f.lower().endswith((".wav", ".mp3", ".flac", ".ogg")):
-                    count += 1
-                    total_size += os.path.getsize(os.path.join(RECORDINGS_DIR, f))
-
-        if total_size < 1024:
-            size_str = f"{total_size} B"
-        elif total_size < 1024 * 1024:
-            size_str = f"{total_size / 1024:.1f} KB"
-        else:
-            size_str = f"{total_size / (1024 * 1024):.1f} MB"
+        count, size_str = get_recording_stats()
 
         stats = [
             ("Total recordings", str(count)),
@@ -111,30 +301,12 @@ def build_stats_tab(parent):
         ]
 
         for i, (label, value) in enumerate(stats):
-            ttk.Label(info_frame, text=label, font=("Segoe UI", 11, "bold")).grid(
+            ttk.Label(self.stats_frame, text=label, font=("Segoe UI", 11, "bold")).grid(
                 row=i, column=0, sticky="w", pady=6, padx=(0, 20))
-            ttk.Label(info_frame, text=value, font=("Segoe UI", 11)).grid(
+            ttk.Label(self.stats_frame, text=value, font=("Segoe UI", 11)).grid(
                 row=i, column=1, sticky="w", pady=6)
-
-    ttk.Button(frame, text="Refresh", command=refresh).pack(pady=(20, 10))
-    refresh()
-
-    return frame
 
 
 root = tk.Tk()
-root.title("Word Splitter")
-root.geometry("600x600")
-
-sv_ttk.set_theme("dark")
-
-notebook = ttk.Notebook(root)
-notebook.pack(fill="both", expand=True, padx=10, pady=10)
-
-notebook.add(build_splitter_tab(notebook), text="  Splitter  ")
-notebook.add(build_recordings_tab(notebook), text="  Recordings  ")
-notebook.add(build_stats_tab(notebook), text="  Stats  ")
-
-os.makedirs(RECORDINGS_DIR, exist_ok=True)
-
+App(root)
 root.mainloop()
