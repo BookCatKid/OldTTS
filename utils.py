@@ -72,3 +72,45 @@ def save_recording(word, audio):
     path = os.path.join(RECORDINGS_DIR, f"{word}.wav")
     sf.write(path, audio, SAMPLE_RATE)
     return path
+
+
+def delete_recording(filename):
+    path = os.path.join(RECORDINGS_DIR, filename)
+    if os.path.isfile(path):
+        os.remove(path)
+        return True
+    return False
+
+
+def delete_backup(filename):
+    path = os.path.join(BACKUPS_DIR, filename)
+    if os.path.isfile(path):
+        os.remove(path)
+        return True
+    return False
+
+
+def restore_backup(filename):
+    backup_path = os.path.join(BACKUPS_DIR, filename)
+    if not os.path.isfile(backup_path):
+        return False
+    word = os.path.splitext(filename)[0].rsplit("_", 1)[0]
+    dest_path = os.path.join(RECORDINGS_DIR, f"{word}.wav")
+    shutil.copy2(backup_path, dest_path)
+    return True
+
+
+def backup_recording_by_filename(filename):
+    path = os.path.join(RECORDINGS_DIR, filename)
+    if not os.path.isfile(path):
+        return None
+    word = os.path.splitext(filename)[0]
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    i = 1
+    while True:
+        backup = os.path.join(BACKUPS_DIR, f"{word}_{i}.wav")
+        if not os.path.isfile(backup):
+            break
+        i += 1
+    shutil.copy2(path, backup)
+    return os.path.basename(backup)

@@ -6,7 +6,8 @@ import sv_ttk
 from utils import (
     RECORDINGS_DIR, COLUMNS, SAMPLE_RATE,
     is_recorded, list_recordings, list_backups, get_recording_stats,
-    backup_recording, save_recording,
+    backup_recording, save_recording, delete_recording, delete_backup,
+    restore_backup, backup_recording_by_filename,
 )
 
 
@@ -14,7 +15,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title("Bad TTS Recorder")
-        self.root.geometry("600x600")
+        self.root.geometry("700x700")
 
         sv_ttk.set_theme("dark")
         os.makedirs(RECORDINGS_DIR, exist_ok=True)
@@ -245,6 +246,7 @@ class App:
                                       yscrollcommand=rec_scroll.set)
         self.rec_listbox.pack(side="left", fill="both", expand=True)
         rec_scroll.config(command=self.rec_listbox.yview)
+        self.rec_listbox.bind("<Button-3>", lambda e: self.show_rec_context_menu(e))
 
         bak_panel = ttk.Frame(pane)
         pane.add(bak_panel, weight=1)
@@ -259,6 +261,7 @@ class App:
                                       yscrollcommand=bak_scroll.set)
         self.bak_listbox.pack(side="left", fill="both", expand=True)
         bak_scroll.config(command=self.bak_listbox.yview)
+        self.bak_listbox.bind("<Button-3>", lambda e: self.show_bak_context_menu(e))
 
         ttk.Button(frame, text="Refresh", command=self.refresh_recordings).pack(pady=10)
         self.refresh_recordings()
@@ -277,6 +280,59 @@ class App:
             self.bak_listbox.insert(tk.END, f)
         if not backups:
             self.bak_listbox.insert(tk.END, "(no backups found)")
+
+    def show_rec_context_menu(self, event):
+        selection = self.rec_listbox.curselection()
+        if not selection:
+            self.rec_listbox.selection_set(self.rec_listbox.nearest(event.y))
+            selection = self.rec_listbox.curselection()
+        if not selection:
+            return
+        filename = self.rec_listbox.get(selection[0])
+        if filename == "(no recordings found)":
+            return
+
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Backup", command=lambda: self.do_backup_recording(filename))
+        menu.add_command(label="Delete", command=lambda: self.do_delete_recording(filename))
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self.refresh_recordings)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def show_bak_context_menu(self, event):
+        selection = self.bak_listbox.curselection()
+        if not selection:
+            self.bak_listbox.selection_set(self.bak_listbox.nearest(event.y))
+            selection = self.bak_listbox.curselection()
+        if not selection:
+            return
+        filename = self.bak_listbox.get(selection[0])
+        if filename == "(no backups found)":
+            return
+
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Restore", command=lambda: self.do_restore_backup(filename))
+        menu.add_command(label="Delete", command=lambda: self.do_delete_backup(filename))
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self.refresh_recordings)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def do_backup_recording(self, filename):
+        result = backup_recording_by_filename(filename)
+        if result:
+            self.refresh_recordings()
+
+    def do_delete_recording(self, filename):
+        delete_recording(filename)
+        self.refresh_recordings()
+
+    def do_restore_backup(self, filename):
+        restore_backup(filename)
+        self.refresh_recordings()
+
+    def do_delete_backup(self, filename):
+        delete_backup(filename)
+        self.refresh_recordings()
 
     def build_stats_tab(self):
         frame = ttk.Frame(self.notebook)
