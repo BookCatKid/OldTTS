@@ -11,6 +11,7 @@ from utils import (
 )
 from generate_sentence import generate_sentence
 from dialog import Dialog, show_confirm
+from pydub import AudioSegment
 
 
 class App:
@@ -123,6 +124,10 @@ class App:
                                      command=self.toggle_recording)
         self.record_btn.pack(pady=(0, 10))
 
+        self.play_btn = ttk.Button(self.recorder_frame, text="▶  Play",
+                                   command=self.play_recording)
+        self.play_btn.pack(pady=(0, 10))
+
         self.recorder_status = ttk.Label(self.recorder_frame, text="", font=("Segoe UI", 10))
         self.recorder_status.pack(pady=(0, 10))
 
@@ -149,6 +154,18 @@ class App:
         self.queue_label.config(text=f"Word {idx + 1} of {len(self.recorder_queue)}")
         status = "✔ Already recorded" if is_recorded(word) else "Not yet recorded"
         self.recorder_status.config(text=status)
+
+    def play_recording(self):
+        if not self.recorder_queue:
+            return
+        word = self.recorder_queue[self.recorder_queue_index]
+        if not is_recorded(word):
+            self.recorder_status.config(text="Word not recorded yet.")
+            return
+        path = os.path.join(RECORDINGS_DIR, f"{word.lower()}.wav")
+        audio = AudioSegment.from_wav(path)
+        sd.play(audio.get_array_of_samples(), samplerate=audio.frame_rate)
+        self.recorder_status.config(text=f"Playing: {word}.wav")
 
     def toggle_recording(self):
         if self.is_recording:
