@@ -4,6 +4,7 @@ import shutil
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RECORDINGS_DIR = os.path.join(_BASE_DIR, "recordings")
 BACKUPS_DIR = os.path.join(_BASE_DIR, "backups")
+OUTPUT_DIR = os.path.join(_BASE_DIR, "output")
 COLUMNS = 4
 SAMPLE_RATE = 44100
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".flac", ".ogg")
